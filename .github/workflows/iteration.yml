@@ -1,0 +1,66 @@
+# Sends one message (the prompt, or your feedback.txt) when you click Run.
+# GitHub's machine talks to the model; the result is signed, then committed.
+name: Send message
+run-name: "${{ inputs.model }} / seed ${{ inputs.seed }} / iteration ${{ inputs.iteration }}"
+on:
+  workflow_dispatch:
+    inputs:
+      model: {type: choice, options: [claude, gpt], required: true}
+      seed: {type: string, description: "Auction seed, e.g. 28 (needs prompts/seedNN.txt)", required: true}
+      iteration: {type: choice, options: ["1", "2", "3", "4", "5"], required: true}
+
+permissions:
+  contents: write              # commit the result
+  id-token: write              # sign it
+  attestations: write
+  artifact-metadata: write
+
+concurrency: {group: iteration, cancel-in-progress: false}
+
+jobs:
+  iteration:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.12"}
+      - run: pip install -r runner/requirements.txt
+      - run: python runner/build_sandbox.py
+      - name: Try to break out of the sandbox
+        run: python runner/test_sandbox.py
+      - name: Run the model
+        id: run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          SEED: ${{ inputs.seed }}
+          ITERATION: ${{ inputs.iteration }}
+        run: python runner/run_iteration.py "$MODEL" "$SEED" "$ITERATION"
+      - name: Keep a copy even if a later step fails
+        if: always() && steps.run.outputs.folder
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: result
+          path: ${{ steps.run.outputs.folder }}
+      - name: Sign every file
+        id: sign
+        if: always() && steps.run.outputs.folder
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.run.outputs.folder }}/*
+      - name: Commit the result
+        if: always() && steps.sign.outcome == 'success'
+        env:
+          FOLDER: ${{ steps.run.outputs.folder }}
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" "$FOLDER/signature.json"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$FOLDER"
+          git commit -m "Result: $FOLDER"
+          git pull --rebase origin main
+          git push origin HEAD:main

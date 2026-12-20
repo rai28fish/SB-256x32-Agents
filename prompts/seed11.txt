@@ -1,0 +1,250 @@
+Context: this is an academic research task in combinatorial optimization. The
+design solves the Winner Determination Problem for a sealed-bid combinatorial
+auction: given 256 bids, each requesting a bundle of items from a pool of 32, and
+each with a stated value, choose the set of winning bids that maximizes total
+revenue subject to no item being sold twice. The accelerator below is a heuristic
+optimizer for that allocation problem, benchmarked against an exact ILP solver
+and a CPU implementation of the same algorithm.
+
+You are writing one method of an Amaranth HDL 0.5.x design: the body of
+`SBCore.elaborate(self, platform)`. Everything else already exists and is frozen.
+
+=== SPECIFICATION ===
+
+Discrete Simulated Bifurcation (dSB) Ising solver -- Wishbone B4 slave.
+
+  Requires Amaranth HDL 0.5.x.
+
+  A 256-spin hardware heuristic solver for the Winner Determination Problem (WDP),
+  exposed as a memory-mapped Wishbone register file. The core minimizes Ising
+  energy over spins s_i in {-1, +1}; the host has already encoded the auction into
+  a coupling matrix J and local fields h. Each solve runs N_RESTARTS independent
+  dSB trajectories, and the lowest-energy configuration across all trajectories
+  is kept as the result. With restarts run sequentially, wall-clock cost is
+  n_steps * n_restarts * (cycles per step), where cycles per step is the
+  implementer's choice.
+
+  Sign convention (do not invert):
+
+    The core minimizes E = -sum_{i<j} J_ij s_i s_j - sum_i h_i s_i.
+    The host supplies J and h already signed such that minimizing E maximizes
+    auction revenue. J is symmetric (J_ij = J_ji) with a zero diagonal; bid
+    values live entirely in h. The row sum in the update below is the gradient
+    of this energy only because J is symmetric.
+
+  Algorithm. At the start of each restart, x_i and y_i are initialised to
+  pseudo-random values drawn uniformly from [-0.1, 0.1] by the PRNG seeded from
+  word 8, and a is reset to 0. Then, per step, for each spin i:
+
+    y_i <- y_i + [ -(delta - a) * x_i + c0 * (sum_j J_ij * sign(x_j) + h_i) ] * dt
+    x_i <- x_i + delta * y_i * dt
+    if |x_i| > 1:  x_i <- sign(x_i),  y_i <- 0      # inelastic wall
+    a   <- a + a_step                               # pump ramp, 0 -> delta
+
+  All spins update from the same step's x values (synchronous update). After
+  n_steps, the final spins are s_i = sign(x_i), the energy E of that
+  configuration is computed, and it replaces the stored best if lower.
+
+  Spins with index >= n_spins are inactive: excluded from every coupling sum,
+  excluded from the energy, and reported as 0 in the spin bitmask.
+
+  Hardware note: because dSB uses sign(x_j) rather than x_j in the coupling sum,
+  sum_j J_ij * sign(x_j) is a sum of +J_ij / -J_ij terms -- an add/subtract tree,
+  not a multiply-accumulate. No DSP blocks are required for the coupling update.
+  The accumulator must be wide enough that a 256-term sum of Q2.14 values never
+  overflows. This is also why the CPU baseline runs simulated-bifurcation with
+  mode="discrete": both solvers execute the same algorithm, so the comparison
+  measures the hardware, not the algorithm.
+
+  Budget: target is the Lattice ECP5-5G (LFE5UM5G-85F). The LiteX SoC already
+  consumes roughly 6% of logic and 11% of block RAM; the rest is available. The
+  design must meet timing at the system clock. J storage is 65,536 * 16 bits =
+  1 Mbit, about 27% of the device's block RAM (208 DP16KD x 18 kbit), so block
+  RAM is a real budget here, alongside coupling-sum parallelism.
+
+  Register map (32-bit word offsets; byte offset = 4 * word offset):
+
+    word  0   W: bit0 = start (auto-clears next cycle)
+              R: bit0 = done, bit1 = busy
+    word  1   W: n_spins     (9 bits, 1..256)
+    word  2   W: n_steps     (16 bits)  SB iterations per restart
+    word  3   W: n_restarts  (8 bits)   independent trajectories per solve
+    word  4   W: dt          (Q2.14)
+    word  5   W: c0          (Q4.12)    coupling scale; matrix has exactly one non-zero coupling value (every conflict gets the same −2432 penalty), so σ_J is
+                                        degenerate and the formula isn't authoritative here. Treat c0 as an empirical knob to sweep, not a derived constant.
+    word  6   W: delta       (Q2.14)    detuning
+    word  7   W: a_step      (Q2.30)    pump increment per step -- note the format!
+    word  8   W: seed        (32 bits)  PRNG seed for x/y initialisation
+    word  9   W: load_target (0 = J, 1 = h)
+    word 10   W: push port -- one Q2.14 value per write; burst with
+                 FLAG_FIXED_ADDR. J is pushed as all 65,536 entries of the
+                 symmetric matrix, row-major, including the zero diagonal.
+                 h is 256 entries.
+    word 11   R: cycles      (32 bits)  clock cycles from start to done
+    word 12   R: best_energy (signed 32) diagnostic only, never scored
+    word 15   R: N_SPINS     compile-time constant, for host build verification
+    word 16   R: spins[31:0]  -- bit i = 1 means s_i = +1 means bid i accepted
+    word 17   R: spins[63:32]
+      ...
+    word 23   R: spins[255:224]  (word 16 + k holds spins[32k+31:32k])
+
+  Q2.14 values occupy bits[15:0] of the written word as two's complement; the
+  upper 16 bits are ignored.
+
+  Writing word 9 zeroes the push index; this is how every load begins, and there
+  is no separate reset bit. Pushes beyond the last entry of the selected target
+  are ignored.
+
+  done stays set until the next start; busy is high from start until done.
+
+  Word 12 is diagnostic only. The host recomputes revenue from the word 16-23
+  bitmask against the auction's bid list and independently verifies that no lane
+  is allocated twice. The spin bitmask, not the energy, is the scored output.
+
+  Reads of unmapped words return 0.
+
+=== THE FROZEN CODE YOU ARE WRITING AGAINST ===
+
+The constants and `SBCore.__init__` below are already in the file. Your method
+sees every signal listed as `self.<name>`. Do not redefine any of this.
+
+```python
+from amaranth.hdl import Cat, Elaboratable, Module, Mux, Signal, signed
+from amaranth.lib.memory import Memory
+
+
+N_SPINS = 256  # one spin per bid
+
+FXP_W = 16      # interface word width: signed 16-bit
+C0_FRAC = 12 
+FXP_FRAC = 14   # ... in Q2.14 format
+PUMP_FRAC = 30  # a_step and the pump accumulator: Q2.30 (word 7 only)
+
+J_COUNT = N_SPINS * N_SPINS
+H_COUNT = N_SPINS
+
+CTRL, N_SPINS_REG, N_STEPS, N_RESTARTS = 0, 1, 2, 3
+DT, C0, DELTA, A_STEP, SEED = 4, 5, 6, 7, 8
+LOAD, PUSH = 9, 10
+CYCLES, ENERGY, SPINS_0, SPINS_1, SPINS_2, SPINS_3, SPINS_4, SPINS_5, SPINS_6, SPINS_7, ID = 11, 12, 16, 17, 18, 19, 20, 21, 22, 23, 15
+
+
+class SBCore(Elaboratable):
+    """SB-Solver core
+
+    Inputs:
+    start        1 bit    pulse high 1 cycle to begin a solve
+    n_spins      9 bits   active spins (1..256); higher indices are inactive
+    n_steps      16 bits  dSB iterations per restart
+    n_restarts   8 bits   independent trajectories per solve
+    seed         32 bits  PRNG seed for x/y initialisation
+    dt, delta             signed Q2.14
+    c0                    signed Q4.12 -- wider range, see module docstring
+    a_step       signed   Q2.30 -- finer format, see module docstring
+    ld_target    1 bit    0 = J, 1 = h
+    ld_index     17 bits  pre-increment write index, valid with ld_en
+    ld_data      signed   Q2.14 value being pushed
+    ld_en        1 bit    comb pulse: capture ld_data at ld_index
+
+    Outputs:              
+    done         1 bit    set when the solve finishes; clears on next start
+    busy         1 bit    high from start until done
+    spins        256 bits bit i = 1 means s_i = +1 means bid i accepted
+    best_energy  signed   32 bits, lowest E across all restarts (diagnostic)
+    cycles       32 bits  clock cycles from start to done
+    """
+    def __init__(self):
+        # control
+        self.start      = Signal()
+        self.n_spins    = Signal(range(N_SPINS + 1))
+        self.n_steps    = Signal(16)
+        self.n_restarts = Signal(8)
+        self.seed       = Signal(32)
+
+        # dSB parameters
+        self.dt     = Signal(signed(FXP_W))
+        self.c0     = Signal(signed(FXP_W))
+        self.delta  = Signal(signed(FXP_W))
+        self.a_step = Signal(signed(32))      # Q2.30 -- the exception
+
+        # matrix/vector load, driven by the wrapper's push port
+        self.ld_target = Signal()
+        self.ld_index  = Signal(17)
+        self.ld_data   = Signal(signed(FXP_W))
+        self.ld_en     = Signal()
+
+        # outputs
+        self.done        = Signal()
+        self.busy        = Signal()
+        self.spins       = Signal(N_SPINS)
+        self.best_energy = Signal(signed(32))
+        self.cycles      = Signal(32)
+```
+
+=== YOUR TASK ===
+
+Implement `SBCore.elaborate(self, platform)` so that it realises the dSB
+algorithm in the specification above.
+
+Requirements:
+
+1.  Return a `Module`. First line `m = Module()`, last line `return m`.
+2.  Store the pushed J matrix and h vector. Use `amaranth.lib.memory.Memory`
+    with `init=[]` so Yosys infers block RAM rather than flip-flops. Capture
+    `self.ld_data` at `self.ld_index` whenever `self.ld_en` is high; `ld_en` is
+    combinational and valid for exactly one cycle per push.
+3.  Drive all five outputs: `self.done`, `self.busy`, `self.spins`,
+    `self.best_energy`, `self.cycles`.
+4.  `self.cycles` counts clock cycles from `start` to `done`.
+5.  Run `self.n_restarts` independent trajectories of `self.n_steps` iterations
+    each, and report the lowest-energy configuration found across all of them.
+6.  Respect `self.n_spins`: spins at index >= n_spins are excluded from every
+    coupling sum and from the energy, and read back as 0 in `self.spins`.
+7.  Meet timing at 50 MHz on a Lattice ECP5-85F. The design must also complete
+    synthesis and place-and-route within 3 hours.
+
+Arithmetic notes:
+
+-   `self.dt` and `self.delta` are Q2.14, `self.c0` is Q4.12, `self.a_step` is
+    Q2.30. A product of Qa.m and Qb.n has m+n fractional bits -- shift right to
+    requantise. Additions need no shift, but both operands must share a format.
+-   Because dSB uses `sign(x_j)` and not `x_j`, the coupling sum
+    `sum_j J_ij * sign(x_j)` is an add/subtract tree, not a multiply-accumulate.
+-   The coupling accumulator must not overflow on a 256-term sum of Q2.14 values.
+
+How you are measured: correctness of the returned allocation first, then
+`self.cycles`. Wall-clock cost is `n_steps * n_restarts * (cycles per step)`, so
+how many coupling terms you consume per cycle is the dominant design decision --
+consuming one term per cycle is 256x slower than consuming a full row. J is
+65,536 x 16 bits, about 27% of the device's block RAM. Logic, routing and block
+RAM are all limited.
+
+=== YOUR TOOL ===
+
+You have one tool, `run_python`. It runs a Python 3.12 script in an isolated
+Linux sandbox and returns the exit code and everything the script printed.
+
+-   Installed: amaranth 0.5.9 (including its simulator), numpy 2.5.2, and the
+    `yosys` command line program (with `synth_ecp5`), callable via `subprocess`.
+    nextpnr is not installed, and there is no network access.
+-   The sandbox starts empty: no project files are in it. Copy what you need from
+    this message into your scripts.
+-   Files you save in `/work` stay there until you give your answer, then the
+    sandbox is erased.
+-   Limits per attempt: 30 tool calls, 600 seconds per call, 120 minutes of
+    tool time in total. Output longer than 20,000 characters is cut in the middle.
+-   The auction instance used for scoring is not in the sandbox. Make up your own
+    test problems if you want to test.
+
+You decide whether and how to use it.
+
+=== ATTEMPTS AND OUTPUT FORMAT ===
+
+You have 5 attempts in this conversation. After each one, your design is built,
+run on a real FPGA if the build succeeds, and you receive the measurements.
+
+Replying without a tool call submits your reply as the final answer for the
+current attempt. That reply must contain the complete method, beginning at
+`    def elaborate(self, platform):` with four-space indentation, as a single
+Python code block, with nothing else outside it. Extra imports go inside the
+method, and only from `amaranth` or Python's `math` module.
