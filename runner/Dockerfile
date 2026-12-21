@@ -1,4 +1,4 @@
-# The sandbox behind run_python: the same for both models. It is built with no
+# The sandbox behind both models' shell tools: the same for both. It is built with no
 # access to this repository's files, so nothing from here can end up inside it:
 #
 #   python runner/build_sandbox.py

@@ -15,9 +15,10 @@ design an FPGA solver for a 256-bid, 32-item auction problem.
 ## Procedure
 
 1. GitHub sends the prompt, or the researcher's `feedback.txt`, word for word.
-2. The model may use one tool, `run_python`: an isolated sandbox with Amaranth,
-   Yosys and NumPy, and no internet access or project files. Both models get the
-   same sandbox and limits.
+2. The model may use one tool: its own company's shell tool (Anthropic's `bash`
+   tool for Claude, OpenAI's `shell` tool for GPT). Both run in the same isolated
+   sandbox, with Amaranth, Yosys and NumPy, no internet access or project files,
+   and the same limits.
 3. Its answer is recorded, signed by GitHub and committed.
 4. The researcher builds the design, runs it on an FPGA and writes `feedback.txt`.
 

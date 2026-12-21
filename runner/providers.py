@@ -2,7 +2,11 @@
 
     p.add_user(text)            add the prompt or the feedback
     turn = p.call()             one API request; returns text and/or tool calls
-    p.add_tool_results(...)     what run_python returned
+    p.execute(call, box)        run one tool call in the sandbox
+    p.add_tool_results(...)     send back what the tool calls returned
+
+Each model gets its own company's shell tool, run in the same sandbox (sandbox.py):
+Anthropic's `bash` tool for Claude, OpenAI's `shell` tool for GPT.
 
 p.items is the whole conversation in the provider's own format. It is only ever
 added to. replay() rebuilds it from the transcripts of earlier iterations.
@@ -12,15 +16,6 @@ import hashlib
 import json
 import time
 
-TOOL_NAME = "run_python"
-TOOL_DESCRIPTION = ("Run a Python 3.12 script in an isolated Linux sandbox. Returns the exit "
-                    "code and everything the script printed (stdout and stderr).")
-TOOL_SCHEMA = {
-    "type": "object",
-    "properties": {"code": {"type": "string", "description": "The complete script to run."}},
-    "required": ["code"],
-    "additionalProperties": False,
-}
 
 
 def digest(obj):
@@ -91,8 +86,7 @@ class Claude(Provider):
             "max_tokens": self.cfg["max_output_tokens"],
             "thinking": {"type": "adaptive", "display": "summarized"},
             "output_config": {"effort": self.cfg["effort"]},
-            "tools": [{"name": TOOL_NAME, "description": TOOL_DESCRIPTION,
-                       "input_schema": TOOL_SCHEMA, "strict": True}],
+            "tools": [{"type": "bash_20250124", "name": "bash"}],   # Anthropic's own bash tool
             "cache_control": {"type": "ephemeral", "ttl": "1h"},
         }
 
@@ -104,9 +98,21 @@ class Claude(Provider):
     def add_user(self, text):
         self.items.append({"role": "user", "content": text})
 
+    def execute(self, call, box):
+        """Returns (result for the API, record for the log, readable text)."""
+        if call["name"] == "bash" and isinstance(call["input"], dict):
+            text, is_error, facts = box.bash(call["input"])
+        else:
+            text, is_error, facts = f"Error: there is no tool called {call['name']!r}.", True, {"ran": False}
+        result = {"type": "tool_result", "tool_use_id": call["id"], "content": text}
+        if is_error:
+            result["is_error"] = True
+        shown = call["input"].get("command") if isinstance(call["input"], dict) else None
+        return (result, {"call_id": call["id"], "input": call["input"], "result": text, **facts},
+                (shown if shown is not None else json.dumps(call["input"]), text))
+
     def add_tool_results(self, results):
-        self.items.append({"role": "user", "content": [
-            {"type": "tool_result", "tool_use_id": i, "content": text} for i, text in results]})
+        self.items.append({"role": "user", "content": results})
 
     def parse(self, raw):
         self.items.append({"role": "assistant", "content": raw["content"]})
@@ -114,8 +120,7 @@ class Claude(Provider):
         u = raw["usage"]
         return {
             "text": "".join(b["text"] for b in raw["content"] if b["type"] == "text"),
-            "tool_calls": [(b["id"], b["input"].get("code")) for b in raw["content"]
-                           if b["type"] == "tool_use"] if stop == "tool_use" else [],
+            "tool_calls": [b for b in raw["content"] if b["type"] == "tool_use"] if stop == "tool_use" else [],
             "problem": None if stop in ("end_turn", "tool_use") else f"stop_reason={stop}",
             "model": raw["model"],
             "usage": {"input": u["input_tokens"],
@@ -138,8 +143,7 @@ class GPT(Provider):
             "model": self.cfg["model"],
             "max_output_tokens": self.cfg["max_output_tokens"],
             "reasoning": {"effort": self.cfg["effort"], "summary": "auto"},
-            "tools": [{"type": "function", "name": TOOL_NAME, "description": TOOL_DESCRIPTION,
-                       "parameters": TOOL_SCHEMA, "strict": True}],
+            "tools": [{"type": "shell", "environment": {"type": "local"}}],   # OpenAI's own shell tool
             "store": True,
             "include": ["reasoning.encrypted_content"],
         }
@@ -158,20 +162,33 @@ class GPT(Provider):
     def add_user(self, text):
         self.items.append({"role": "user", "content": text})
 
+    def execute(self, call, box):
+        """Returns (result for the API, record for the log, readable text)."""
+        action = call.get("action") or {}
+        if call["type"] == "shell_call":
+            outputs, facts = box.shell(action)
+        else:
+            outputs, facts = [{"stdout": "", "stderr": f"Error: there is no tool of type {call['type']!r}.",
+                               "outcome": {"type": "exit", "exit_code": 1}}], {"ran": False}
+        result = {"type": "shell_call_output", "call_id": call["call_id"], "output": outputs}
+        if action.get("max_output_length"):
+            result["max_output_length"] = action["max_output_length"]
+        shown = "\n".join(map(str, action.get("commands") or []))
+        text = "\n\n".join(
+            f"[exit code {o['outcome']['exit_code']}]" if o["outcome"]["type"] == "exit" else "[timed out]"
+            f"\nstdout:\n{o['stdout']}\nstderr:\n{o['stderr']}" for o in outputs)
+        return (result, {"call_id": call["call_id"], "input": action, "result": outputs, **facts},
+                (shown, text))
+
     def add_tool_results(self, results):
-        self.items += [{"type": "function_call_output", "call_id": i, "output": text}
-                       for i, text in results]
+        self.items += results
 
     def parse(self, raw):
         self.items += raw["output"]
         calls, text = [], ""
         for item in raw["output"]:
-            if item["type"] == "function_call":
-                try:
-                    code = json.loads(item["arguments"]).get("code")
-                except (json.JSONDecodeError, AttributeError):
-                    code = None
-                calls.append((item["call_id"], code))
+            if item["type"] in ("shell_call", "function_call", "custom_tool_call"):
+                calls.append(item)
             elif item["type"] == "message":
                 text += "".join(c.get("text", "") for c in item["content"])
         problem = None

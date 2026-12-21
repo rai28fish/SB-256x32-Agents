@@ -7,7 +7,8 @@ with a prompts/seedNN.txt can be used; a new seed needs nothing else here.
 
 Iteration 1 sends prompts/seedNN.txt and starts a new conversation. Iteration N
 sends the feedback.txt you wrote in iteration N-1's folder, word for word, and
-continues the same conversation. Between the two, only run_python is automatic.
+continues the same conversation. Between the two, only the model's shell tool
+(Claude's bash, GPT's shell; see sandbox.py) runs automatically.
 
 Saved in conversations/256x32_seedNN/<MODEL>/iter_NN/:
     conversation.md    readable version: message, tool calls, final answer
@@ -130,13 +131,13 @@ def run(model, seed, iteration, conversations):
             if turn["text"]:
                 page += [turn["text"], ""]
             results = []
-            for call_id, code in turn["tool_calls"]:
-                text, facts = box.run_python(code)
-                log("run_python", call_id=call_id, code=code, result=text, **facts)
-                print(f"    run_python: {facts}", flush=True)
-                page += [f"## run_python call {box.calls}\n", fenced(str(code), "python"),
-                         "Output:\n", fenced(text, "text")]
-                results.append((call_id, text))
+            for call in turn["tool_calls"]:
+                result, record, (command, output) = provider.execute(call, box)
+                log("tool_call", **record)
+                print(f"    tool call: {dict((k, v) for k, v in record.items() if k not in ('input', 'result'))}", flush=True)
+                page += [f"## Tool call {box.calls}\n", fenced(command, "bash"),
+                         "Output:\n", fenced(output, "text")]
+                results.append(result)
             provider.add_tool_results(results)
         else:
             status, detail = "no_answer", "kept calling the tool after the limit"

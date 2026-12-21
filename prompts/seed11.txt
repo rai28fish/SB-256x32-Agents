@@ -221,18 +221,20 @@ RAM are all limited.
 
 === YOUR TOOL ===
 
-You have one tool, `run_python`. It runs a Python 3.12 script in an isolated
-Linux sandbox and returns the exit code and everything the script printed.
+You have one tool: a shell (bash) in an isolated Linux sandbox. It returns
+everything your commands print, and their exit code when they fail.
 
--   Installed: amaranth 0.5.9 (including its simulator), numpy 2.5.2, and the
-    `yosys` command line program (with `synth_ecp5`), callable via `subprocess`.
-    nextpnr is not installed, and there is no network access.
+-   Installed: Python 3.12 (`python3`) with amaranth 0.5.9 (including its
+    simulator) and numpy 2.5.2, and `yosys` (with `synth_ecp5`).
+    nextpnr is not installed, there is no network access, and you cannot
+    install anything.
 -   The sandbox starts empty: no project files are in it. Copy what you need from
-    this message into your scripts.
--   Files you save in `/work` stay there until you give your answer, then the
-    sandbox is erased.
+    this message into your files.
+-   Commands start in `/work`. Files you save there stay until you give your
+    answer, then the sandbox is erased.
 -   Limits per attempt: 30 tool calls, 600 seconds per call, 120 minutes of
     tool time in total. Output longer than 20,000 characters is cut in the middle.
+    Nothing you start keeps running after a call ends.
 -   The auction instance used for scoring is not in the sandbox. Make up your own
     test problems if you want to test.
 

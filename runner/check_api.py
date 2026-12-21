@@ -23,11 +23,12 @@ with open(HERE / "check_api.jsonl", "w", encoding="utf-8", newline="\n") as f:
         try:
             with Sandbox(CONFIG["limits"]) as box:
                 p = PROVIDERS[cfg["provider"]](cfg, [], log)
-                p.add_user("Use run_python to print 123457 * 891. Then reply with only that number.")
+                p.add_user("Use your shell tool to run: python3 -c 'print(123457 * 891)'. "
+                           "Then reply with only the number it printed.")
                 turn, used = p.call(), 0
                 while turn["tool_calls"] and used < 3:
                     used += 1
-                    p.add_tool_results([(i, box.run_python(code)[0]) for i, code in turn["tool_calls"]])
+                    p.add_tool_results([p.execute(call, box)[0] for call in turn["tool_calls"]])
                     turn = p.call()
                 good = used > 0 and "110000187" in turn["text"].replace(",", "")
                 print(f"{'ok  ' if good else 'FAIL'} {name}: served by {turn['model']}, effort {cfg['effort']}, "
