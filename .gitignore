@@ -1,4 +1,4 @@
 __pycache__/
 .venv/
 .env
-runner/check_api.jsonl
+sandbox_settings/pre_research_testing/check_api.jsonl

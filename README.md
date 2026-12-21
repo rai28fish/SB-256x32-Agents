@@ -1,37 +1,31 @@
-# 256x32 FPGA solver experiment: model conversations
+# 256x32 FPGA solver experiment
 
-Full conversations in which two language models (Claude Opus 5.5 and GPT-6 Astra)
-design an FPGA solver for a 256-bid, 32-item auction problem.
+This repo holds the full conversations from an experiment where two language models, Claude Opus 5.5 and GPT-6 Astra, each try to design an FPGA solver for an auction problem with 256 bids and 32 items.
 
-- `prompts/`: the first message, one per auction (`seedNN.txt`, where NN is the auction's seed)
-- `conversations/`: every conversation. In each iteration folder:
-  - `conversation.md`: readable version
-  - `transcript.jsonl`: every raw API request and response
-  - `summary.json`: settings, tokens, cost and file hashes
-  - `signature.json`: GitHub's signature for the three files above
-  - `feedback.txt`: what the researcher measured and sent back next
-- `runner/` and `.github/`: the code that sends a message and records the reply
+## How it works
 
-## Procedure
+Each model gets the same starting prompt and five attempts per auction, all in one continuous conversation. A new auction means a new conversation.
 
-1. GitHub sends the prompt, or the researcher's `feedback.txt`, word for word.
-2. The model may use one tool: its own company's shell tool (Anthropic's `bash`
-   tool for Claude, OpenAI's `shell` tool for GPT). Both run in the same isolated
-   sandbox, with Amaranth, Yosys and NumPy, no internet access or project files,
-   and the same limits.
-3. Its answer is recorded, signed by GitHub and committed.
-4. The researcher builds the design, runs it on an FPGA and writes `feedback.txt`.
+For each attempt, GitHub sends the model either the starting prompt or the feedback from its last attempt, word for word. While it works, the model can use its own company's shell tool (`bash` for Claude, `shell` for GPT). Both tools run in the same sandbox, which has Amaranth, Yosys and NumPy installed. It has no internet access and none of the project's files, and the limits are the same for both models.
 
-Each model gets 5 iterations per auction, in one continuous conversation that
-starts fresh for each auction. Folders
-ending in `infra_error` are attempts stopped by a network or service failure. They
-are kept for completeness, and that iteration was then run again.
+Once the model answers, GitHub signs the conversation and saves it here. The design is then built and run on a real FPGA by hand, and the measurements are written up in `feedback.txt`, which becomes the next message.
 
-## Checking a transcript
+## What's in here
 
-Each transcript was made and signed on GitHub's machines, not the researcher's.
-With the [GitHub CLI](https://cli.github.com):
+Everything that matters for the research is in `research_experimentation`. The starting prompts are in `prompts`, with one file per auction, named after the auction's seed. The models, effort level and tool limits are set in `config.json`. The conversations themselves are in `conversations`, sorted by auction, model and attempt.
 
-    gh attestation verify path/to/transcript.jsonl --repo OWNER/REPO
+If you just want to read what happened, open `conversation.md` in any attempt's folder. The raw version, with every API request and response, is `transcript.jsonl` next to it. `summary.json` lists the settings, token counts and cost, and `signature.json` is GitHub's signature for those three files.
 
-This fails if the file was changed in any way after the run.
+Some folders end in `infra_error`. Those are attempts that were stopped by a network or service failure. They were kept so nothing is hidden, and the attempt was run again.
+
+The code that runs all of this is in `sandbox_settings`. `run_iteration.py` is the main script, `providers.py` talks to the two models, and `sandbox.py` and `Dockerfile` define the sandbox. The `pre_research_testing` folder inside it has the checks used to make sure everything works before the experiment, so nothing in there is a result. One of them, `test_sandbox.py`, tries to break out of the sandbox and also runs again before every attempt.
+
+The two workflows that GitHub runs are in `.github/workflows`, because GitHub only looks for them there.
+
+## Checking that a conversation is real
+
+The conversations were recorded and signed on GitHub's machines, not on the researcher's computer. To check one yourself, install the [GitHub CLI](https://cli.github.com) and run:
+
+    gh attestation verify path/to/transcript.jsonl --repo rai28fish/SB-256x32-Agents
+
+If the file was changed at all after it was signed, this will fail.

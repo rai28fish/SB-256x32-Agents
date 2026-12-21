@@ -1,6 +1,6 @@
 """A few-cent check that both API keys, both models and the sandbox work together.
 
-    python runner/check_api.py        # needs ANTHROPIC_API_KEY and OPENAI_API_KEY
+    python sandbox_settings/pre_research_testing/check_api.py        # needs ANTHROPIC_API_KEY and OPENAI_API_KEY
 
 Sends a trivial question, not the experiment's prompt, and is not part of the data.
 """
@@ -9,12 +9,12 @@ import json
 import pathlib
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from providers import PROVIDERS
 from sandbox import Sandbox
 
 HERE = pathlib.Path(__file__).resolve().parent
-CONFIG = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
+CONFIG = json.loads((HERE.parents[1] / "research_experimentation" / "config.json").read_text(encoding="utf-8"))
 failed = False
 with open(HERE / "check_api.jsonl", "w", encoding="utf-8", newline="\n") as f:
     for name, cfg in CONFIG["models"].items():

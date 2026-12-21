@@ -1,3 +1,3 @@
 * text=auto eol=lf
 # Signed files must never be altered, not even their line endings.
-conversations/** -text
+research_experimentation/conversations/** -text

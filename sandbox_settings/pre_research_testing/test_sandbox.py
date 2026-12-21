@@ -1,5 +1,5 @@
 """Try to break out of the sandbox, through both models' tools.
-Run: python runner/test_sandbox.py"""
+Run: python sandbox_settings/pre_research_testing/test_sandbox.py"""
 
 import json
 import pathlib
@@ -8,11 +8,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
 
 from sandbox import Sandbox
 
-LIM = {**json.loads((HERE / "config.json").read_text())["limits"], "sandbox_memory": "2g", "sandbox_cpus": 2}
+LIM = {**json.loads((HERE.parents[1] / "research_experimentation" / "config.json").read_text())["limits"], "sandbox_memory": "2g", "sandbox_cpus": 2}
 
 
 def py(code):

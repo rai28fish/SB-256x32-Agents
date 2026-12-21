@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       model: {type: choice, options: [claude, gpt], required: true}
-      seed: {type: string, description: "Auction seed, e.g. 28 (needs prompts/seedNN.txt)", required: true}
+      seed: {type: string, description: "Auction seed, e.g. 28 (needs research_experimentation/prompts/seedNN.txt)", required: true}
       iteration: {type: choice, options: ["1", "2", "3", "4", "5"], required: true}
 
 permissions:
@@ -26,10 +26,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.12"}
-      - run: pip install -r runner/requirements.txt
-      - run: python runner/build_sandbox.py
+      - run: pip install -r sandbox_settings/requirements.txt
+      - run: python sandbox_settings/build_sandbox.py
       - name: Try to break out of the sandbox
-        run: python runner/test_sandbox.py
+        run: python sandbox_settings/pre_research_testing/test_sandbox.py
       - name: Run the model
         id: run
         env:
@@ -38,7 +38,7 @@ jobs:
           MODEL: ${{ inputs.model }}
           SEED: ${{ inputs.seed }}
           ITERATION: ${{ inputs.iteration }}
-        run: python runner/run_iteration.py "$MODEL" "$SEED" "$ITERATION"
+        run: python sandbox_settings/run_iteration.py "$MODEL" "$SEED" "$ITERATION"
       - name: Keep a copy even if a later step fails
         if: always() && steps.run.outputs.folder
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

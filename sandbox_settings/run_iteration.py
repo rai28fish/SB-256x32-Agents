@@ -1,16 +1,16 @@
 """Send one message (the prompt, or your feedback) and record everything until the answer.
 
-    python runner/run_iteration.py claude 28 1
+    python sandbox_settings/run_iteration.py claude 28 1
 
 Started from the Actions tab on GitHub (.github/workflows/iteration.yml). Any seed
-with a prompts/seedNN.txt can be used; a new seed needs nothing else here.
+with a research_experimentation/prompts/seedNN.txt can be used; a new seed needs nothing else here.
 
 Iteration 1 sends prompts/seedNN.txt and starts a new conversation. Iteration N
 sends the feedback.txt you wrote in iteration N-1's folder, word for word, and
 continues the same conversation. Between the two, only the model's shell tool
 (Claude's bash, GPT's shell; see sandbox.py) runs automatically.
 
-Saved in conversations/256x32_seedNN/<MODEL>/iter_NN/:
+Saved in research_experimentation/conversations/256x32_seedNN/<MODEL>/iter_NN/:
     conversation.md    readable version: message, tool calls, final answer
     transcript.jsonl   the evidence: every raw API request and response, in order
     summary.json       status, settings, tokens, cost, file hashes
@@ -32,7 +32,8 @@ from sandbox import Sandbox
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
-CONFIG = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
+RESEARCH = ROOT / "research_experimentation"
+CONFIG = json.loads((RESEARCH / "config.json").read_text(encoding="utf-8"))
 
 
 def now():
@@ -54,7 +55,7 @@ def fenced(text, lang=""):
 
 
 def load_prompt(seed):
-    path = ROOT / "prompts" / f"seed{seed}.txt"
+    path = RESEARCH / "prompts" / f"seed{seed}.txt"
     text, lim = path.read_text(encoding="utf-8"), CONFIG["limits"]
     # the limits the prompt promises must be the ones that are enforced
     promised = (f"You have {CONFIG['iterations']} attempts",
@@ -103,7 +104,7 @@ def run(model, seed, iteration, conversations):
         "github": {k: os.environ.get(f"GITHUB_{k.upper()}") for k in
                    ("repository", "sha", "run_id", "run_number", "run_attempt")} if in_actions else None,
         "message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(),
-        "config_sha256": file_sha(HERE / "config.json"),
+        "config_sha256": file_sha(RESEARCH / "config.json"),
         "sdk": {p: importlib.metadata.version(p) for p in ("anthropic", "openai")},
         "limits": limits,
     }
@@ -177,9 +178,9 @@ if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in CONFIG["models"] or not sys.argv[2].isdigit() \
             or not sys.argv[3].isdigit() \
             or not 1 <= int(sys.argv[3]) <= CONFIG["iterations"] \
-            or not (ROOT / "prompts" / f"seed{sys.argv[2]}.txt").exists():
+            or not (RESEARCH / "prompts" / f"seed{sys.argv[2]}.txt").exists():
         sys.exit(__doc__)
     if os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit("Real iterations only run on GitHub, so that they can be signed.")
-    result, _ = run(sys.argv[1], sys.argv[2], int(sys.argv[3]), ROOT / "conversations")
+    result, _ = run(sys.argv[1], sys.argv[2], int(sys.argv[3]), RESEARCH / "conversations")
     sys.exit(1 if result == "infrastructure_error" else 0)

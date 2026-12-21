@@ -1,4 +1,4 @@
-"""Build the sandbox image:  python runner/build_sandbox.py"""
+"""Build the sandbox image:  python sandbox_settings/build_sandbox.py"""
 
 import pathlib
 import ssl

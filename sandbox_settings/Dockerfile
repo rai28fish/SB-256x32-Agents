@@ -1,7 +1,7 @@
 # The sandbox behind both models' shell tools: the same for both. It is built with no
 # access to this repository's files, so nothing from here can end up inside it:
 #
-#   python runner/build_sandbox.py
+#   python sandbox_settings/build_sandbox.py
 #
 FROM python:3.12.10-slim-bookworm@sha256:fd95fa221297a88e1cf49c55ec1828edd7c5a428187e67b5d1805692d11588db AS tools
 ADD --checksum=sha256:51d4d46f5133e8a0d970cf363b96698843fd8a9d3c774e5f0a26f07f98221d00 \

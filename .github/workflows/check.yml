@@ -14,14 +14,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: {python-version: "3.12"}
-      - run: pip install -r runner/requirements.txt
-      - run: python runner/build_sandbox.py
-      - run: python runner/test_sandbox.py
+      - run: pip install -r sandbox_settings/requirements.txt
+      - run: python sandbox_settings/build_sandbox.py
+      - run: python sandbox_settings/pre_research_testing/test_sandbox.py
       - name: Ask each real model one tiny question
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-        run: python runner/check_api.py
+        run: python sandbox_settings/pre_research_testing/check_api.py
       - name: Check that signing works
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with: {subject-path: runner/check_api.jsonl}
+        with: {subject-path: sandbox_settings/pre_research_testing/check_api.jsonl}
