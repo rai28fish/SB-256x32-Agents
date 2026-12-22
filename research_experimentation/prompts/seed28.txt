@@ -232,9 +232,11 @@ everything your commands print, and their exit code when they fail.
     this message into your files.
 -   Commands start in `/work`. Files you save there stay until you give your
     answer, then the sandbox is erased.
--   Limits per attempt: 30 tool calls, 600 seconds per call, 120 minutes of
-    tool time in total. Output longer than 20,000 characters is cut in the middle.
-    Nothing you start keeps running after a call ends.
+-   Limits per attempt: 30 tool calls, 900 seconds per call, 90 minutes of
+    tool time in total. A tool call is one use of the tool, and one call can
+    run several commands. Output longer than 20,000 characters is cut in
+    the middle. Nothing you start keeps running after a call ends. After each
+    call, the tool tells you how many calls and minutes you have left.
 -   The auction instance used for scoring is not in the sandbox. Make up your own
     test problems if you want to test.
 
@@ -250,3 +252,14 @@ current attempt. That reply must contain the complete method, beginning at
 `    def elaborate(self, platform):` with four-space indentation, as a single
 Python code block, with nothing else outside it. Extra imports go inside the
 method, and only from `amaranth` or Python's `math` module.
+
+Each reply you write can be at most 128,000 tokens long, thinking
+included. The limit is per reply, not per attempt: every tool call ends a reply,
+and you start a new one when its result comes back. If a reply reaches the
+limit, it is cut off and you are asked to continue from where you stopped. This
+happens at most once per attempt, and the continuation is still part of the same
+attempt. If the continuation is also cut off, the attempt ends without an answer.
+
+If a technical problem on our side stops an attempt (for example a network or
+service outage), that try does not count as one of your attempts. It is
+recorded, and the same message is sent to you again.

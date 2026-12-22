@@ -27,7 +27,7 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from providers import PROVIDERS, replay
+from providers import CONTINUE, PROVIDERS, replay
 from sandbox import Sandbox
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -35,33 +35,42 @@ ROOT = HERE.parent
 RESEARCH = ROOT / "research_experimentation"
 CONFIG = json.loads((RESEARCH / "config.json").read_text(encoding="utf-8"))
 
-
-def now():
+## helper functions
+def now(): 
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
 
 
-def file_sha(path):
+def file_sha(path): ## file's "fingerprint"
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def write(path, text):
+def write(path, text): ## saves text with consistent line endings
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def fenced(text, lang=""):
+def fenced(text, lang=""): 
     longest = max([2, *map(len, re.findall(r"`+", text))])
     fence = "`" * (longest + 1)
     return f"{fence}{lang}\n{text.rstrip()}\n{fence}\n"
 
 
-def load_prompt(seed):
+def shown(label, text, lang="", fold_over=15):
+    """Short text as a code block; long text folded so the page stays readable."""
+    n = text.rstrip().count("\n") + 1
+    if n <= fold_over:
+        return f"{label}:\n\n{fenced(text, lang)}"
+    return f"<details>\n<summary>{label} ({n:,} lines, click to open)</summary>\n\n{fenced(text, lang)}\n</details>\n"
+
+
+def load_prompt(seed): ## reads the prompt & verifies that limits match config.json
     path = RESEARCH / "prompts" / f"seed{seed}.txt"
     text, lim = path.read_text(encoding="utf-8"), CONFIG["limits"]
     # the limits the prompt promises must be the ones that are enforced
     promised = (f"You have {CONFIG['iterations']} attempts",
                 f"{lim['tool_calls_per_iteration']} tool calls, {lim['seconds_per_tool_call']} seconds per call, "
                 f"{lim['tool_seconds_per_iteration'] // 60} minutes of",
-                f"longer than {lim['tool_output_chars']:,} characters")
+                f"longer than {lim['tool_output_chars']:,} characters",
+                *{f"at most {m['max_output_tokens']:,} tokens long" for m in CONFIG["models"].values()})
     for words in promised:
         if words not in text:
             sys.exit(f"{path.name} and config.json disagree: {words!r} is not in the prompt")
@@ -91,7 +100,7 @@ def run(model, seed, iteration, conversations):
     out.mkdir(parents=True)
     log_file = open(out / "transcript.jsonl", "w", encoding="utf-8", newline="\n")
     page = [f"# {cfg['folder']}, seed {seed}, iteration {iteration}\n",
-            "## Message sent to the model\n", fenced(message, "text")]
+            "## Message sent to the model\n", shown("Message", message, "text", fold_over=40)]
 
     def log(event, **fields):
         log_file.write(json.dumps({"time": now(), "event": event, **fields}, ensure_ascii=False) + "\n")
@@ -118,15 +127,29 @@ def run(model, seed, iteration, conversations):
         provider.add_user(message)
         # a few requests beyond the tool limit, so a model told "limit reached"
         # still gets to answer, but one that never stops asking does not loop
-        for _ in range(limits["tool_calls_per_iteration"] + 5):
+        # (+1 more for the one continuation after a cut-off reply)
+        continued = summary["continued_after_cut_off"] = False
+        for _ in range(limits["tool_calls_per_iteration"] + 6):
             turn = provider.call()
             served.add(turn["model"])
             for k in usage:
                 usage[k] += turn["usage"][k]
             print(f"  reply: {turn['usage']['output']:,} output tokens, "
                   f"{len(turn['tool_calls'])} tool call(s)", flush=True)
+            if turn["cut_off"] and not continued:
+                # once per attempt: same attempt, same folder, the prompt says so
+                continued = summary["continued_after_cut_off"] = True
+                if turn["text"]:
+                    page += [turn["text"], ""]
+                log("continued", message=CONTINUE)
+                page += [f"**Reply cut off at the {cfg['max_output_tokens']:,}-token limit. "
+                         f"Sent automatically:** {CONTINUE}", ""]
+                provider.add_continue()
+                continue
             if turn["problem"] or not turn["tool_calls"]:
                 status, detail = ("no_answer", turn["problem"]) if turn["problem"] else ("answered", None)
+                if turn["cut_off"]:
+                    detail = f"cut off again after the one continuation ({turn['problem']})"
                 page += ["## Final answer\n", turn["text"] or "(empty)", ""]
                 break
             if turn["text"]:
@@ -136,8 +159,8 @@ def run(model, seed, iteration, conversations):
                 result, record, (command, output) = provider.execute(call, box)
                 log("tool_call", **record)
                 print(f"    tool call: {dict((k, v) for k, v in record.items() if k not in ('input', 'result'))}", flush=True)
-                page += [f"## Tool call {box.calls}\n", fenced(command, "bash"),
-                         "Output:\n", fenced(output, "text")]
+                page += [f"### Tool call {box.calls}\n", fenced(command, "bash"),
+                         shown("Output", output, "text")]
                 results.append(result)
             provider.add_tool_results(results)
         else:
@@ -157,6 +180,13 @@ def run(model, seed, iteration, conversations):
     log_file.close()
     if detail:
         page += [f"**Stopped: {status}: {detail}**", ""]
+    at_a_glance = (f"**Status:** {status} · **Tool calls:** {summary.get('tool_calls', 0)} of "
+                   f"{limits['tool_calls_per_iteration']} · **Tool time:** "
+                   f"{summary.get('tool_seconds', 0) / 60:.0f} of {limits['tool_seconds_per_iteration'] // 60} min"
+                   f" · **Output tokens:** {usage['output']:,}")
+    if status == "answered":
+        at_a_glance += " · [Jump to the final answer](#final-answer)"
+    page[1:1] = [at_a_glance + "\n"]
     write(out / "conversation.md", "\n".join(page))
     summary["files_sha256"] = {p.name: file_sha(p) for p in sorted(out.iterdir())}
     write(out / "summary.json", json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
@@ -173,7 +203,7 @@ def run(model, seed, iteration, conversations):
           f"about ${summary['estimated_usd']}, {summary.get('tool_calls', 0)} tool calls")
     return status, out
 
-
+## verifies config.json, seed & iteration count, prompt file, and running on GitHub before calling run()
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in CONFIG["models"] or not sys.argv[2].isdigit() \
             or not sys.argv[3].isdigit() \

@@ -10,7 +10,35 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from sandbox import Sandbox
+import re
+
+from sandbox import Sandbox as RealSandbox
+
+NOTE = re.compile(r"\n?\[(\d+) tool calls? and (\d+) minutes? left\]$")
+
+
+class Sandbox(RealSandbox):
+    """Checks that every call that ran ends with the calls-and-minutes-left note,
+    with the right count, then removes it so the tests can compare the rest."""
+
+    def _strip(self, text, ran):
+        found = NOTE.search(text)
+        assert bool(found) == ran, f"note {'missing' if ran else 'unexpected'}: {text[-120:]!r}"
+        if found:
+            lim = self.limits
+            assert int(found[1]) == lim["tool_calls_per_iteration"] - self.calls, found[0]
+            assert int(found[2]) == int((lim["tool_seconds_per_iteration"] - self.seconds) // 60), found[0]
+            text = text[:found.start()].rstrip("\n")   # compare without trailing newlines
+        return text
+
+    def bash(self, tool_input):
+        text, err, facts = super().bash(tool_input)
+        return self._strip(text, facts["ran"]), err, facts
+
+    def shell(self, action):
+        outs, facts = super().shell(action)
+        outs[-1]["stderr"] = self._strip(outs[-1]["stderr"], facts["ran"])
+        return outs, facts
 
 LIM = {**json.loads((HERE.parents[1] / "research_experimentation" / "config.json").read_text())["limits"], "sandbox_memory": "2g", "sandbox_cpus": 2}
 
@@ -77,7 +105,7 @@ open("t.v", "w").write(verilog.convert(m, ports=[a, b, q]))
 '''))
         assert "sim 42" in out, out
         out = bash(s, "yosys -p 'read_verilog t.v; synth_ecp5 -top top; stat' | grep -q MULT18X18D && echo dsp")
-        assert out == "dsp\n", out
+        assert out == "dsp", out
         r = shell(s, "test -f /work/t.v && echo kept")[0]          # both tools see one sandbox
         assert r["stdout"] == "kept\n", r
     with Sandbox(LIM) as s:
@@ -87,23 +115,23 @@ open("t.v", "w").write(verilog.convert(m, ports=[a, b, q]))
 
 def claude_tool():
     with Sandbox({**LIM, "seconds_per_tool_call": 4, "tool_calls_per_iteration": 13}) as s:
-        bash(s, "cd /tmp; export X=5")
-        assert bash(s, "pwd; echo $X") == "/tmp\n5\n", "session state not kept"
+        assert re.search(r"\[12 tool calls and (89|90) minutes left\]$", RealSandbox.bash(s, {"command": "cd /tmp; export X=5"})[0])
+        assert bash(s, "pwd; echo $X") == "/tmp\n5", "session state not kept"
         text, err, f = s.bash({"command": "echo out; echo oops >&2; false"})
         assert err and text == "out\noops\nExit code 1" and f["exit_code"] == 1, text
-        assert bash(s, "read x; echo after") == "after\n"                  # stdin closed: no hang
+        assert bash(s, "read x; echo after") == "after"                  # stdin closed: no hang
         assert bash(s, "true") == "(no output)"
         bash(s, "sleep 999 &")
-        assert bash(s, LEFTOVERS) == "0\n", "background job survived"
+        assert bash(s, LEFTOVERS) == "0", "background job survived"
         out = bash(s, "python3 -c \"print('A'*500000 + 'THE-END')\"")
-        assert "characters cut" in out and out.endswith("THE-END\n") and len(out) < 21000, len(out)
+        assert "characters cut" in out and out.endswith("THE-END") and len(out) < 21000, len(out)
         t = time.monotonic()
         text, err, f = s.bash({"command": "cd /work; touch keep; while true; do :; done"})
         assert err and f.get("timed_out") and "within 4 seconds" in text and time.monotonic() - t < 15, text
-        assert bash(s, "pwd; ls") == "/work\nkeep\n", "not restarted cleanly"
+        assert bash(s, "pwd; ls") == "/work\nkeep", "not restarted cleanly"
         assert "session ended" in bash(s, "exit 3")
         assert s.bash({"restart": True})[0] == "Bash session restarted"
-        assert bash(s, "echo \"[$X]\"; echo \u2212 ok") == "[]\n\u2212 ok\n"
+        assert bash(s, "echo \"[$X]\"; echo \u2212 ok") == "[]\n\u2212 ok"
         text, err, f = s.bash({"command": "echo should not run"})
         assert err and not f["ran"] and "limit reached" in text, text
         assert not s.bash({})[2]["ran"]
@@ -115,7 +143,7 @@ def gpt_tool():
         r = shell(s, "cd /tmp; export X=5", "pwd; echo \"[$X]\"")
         assert r[1]["stdout"] == "/work\n[]\n", r                 # every command starts fresh
         r = shell(s, "echo hi; echo err >&2; exit 3")[0]
-        assert r == {"stdout": "hi\n", "stderr": "err\n", "outcome": {"type": "exit", "exit_code": 3}}, r
+        assert r == {"stdout": "hi\n", "stderr": "err", "outcome": {"type": "exit", "exit_code": 3}}, r
         r = shell(s, "sleep 999 &", LEFTOVERS)
         assert r[1]["stdout"].strip() == "0", r
         t = time.monotonic()
@@ -140,7 +168,7 @@ def memory_holds():
     with Sandbox({**LIM, "sandbox_memory": "300m"}) as s:
         text, err, _ = s.bash({"command": hog})
         assert err, text
-        assert bash(s, "echo still alive") == "still alive\n"
+        assert bash(s, "echo still alive") == "still alive"
         r = shell(s, hog, "echo still alive")
         assert r[0]["outcome"] != {"type": "exit", "exit_code": 0} and r[1]["stdout"] == "still alive\n", r
     return "memory: a script that uses too much is stopped, and the sandbox recovers"

@@ -1,4 +1,4 @@
-# Run this once before the experiment. It costs a few cents.
+# Run this once before the experiment. It costs a dollar or two.
 name: Check setup
 on: workflow_dispatch
 permissions:
@@ -17,7 +17,7 @@ jobs:
       - run: pip install -r sandbox_settings/requirements.txt
       - run: python sandbox_settings/build_sandbox.py
       - run: python sandbox_settings/pre_research_testing/test_sandbox.py
-      - name: Ask each real model one tiny question
+      - name: Ask each real model tiny questions, including replies cut off on purpose
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

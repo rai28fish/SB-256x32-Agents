@@ -4,6 +4,7 @@
     turn = p.call()             one API request; returns text and/or tool calls
     p.execute(call, box)        run one tool call in the sandbox
     p.add_tool_results(...)     send back what the tool calls returned
+    p.add_continue()            after a reply was cut off at the output limit
 
 Each model gets its own company's shell tool, run in the same sandbox (sandbox.py):
 Anthropic's `bash` tool for Claude, OpenAI's `shell` tool for GPT.
@@ -16,12 +17,15 @@ import hashlib
 import json
 import time
 
+# Sent once per attempt when a reply hits the output limit (the prompt says so).
+CONTINUE = "Your reply was cut off at the output limit. Continue from where you stopped."
+NOT_RUN = "Not run: your reply was cut off before this tool call was complete."
 
-
+# basically a fingerprint of the conversation, so any change would be detected 
 def digest(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-
+# rebuilds the convo & checks against the logs to make sure the convo is correct
 def replay(transcripts):
     """The conversation so far, rebuilt from the transcripts and checked against them."""
     items = []
@@ -46,9 +50,9 @@ class StreamDropped(Exception):
 class Provider:
     def __init__(self, cfg, items, log):
         self.cfg, self.items, self.log = cfg, items, log
-        self.logged = len(items)        # items already in an earlier transcript
+        self.logged = len(items)        # items already in an earlier transcript, can only be added to, not deleted
 
-    def call(self):
+    def call(self): ## sends one request to the model, logs the reply
         settings = self.settings()
         new, self.logged = self.items[self.logged:], len(self.items)
         self.log("api_request", settings=settings, new_items=new,
@@ -73,6 +77,7 @@ class Provider:
 
 
 class Claude(Provider):
+    ## connects to anthropic
     def __init__(self, *args):
         super().__init__(*args)
         import anthropic
@@ -95,10 +100,10 @@ class Claude(Provider):
             message = stream.get_final_message()
             return message.to_dict(mode="json"), stream.response.headers.get("request-id")
 
-    def add_user(self, text):
+    def add_user(self, text): ## adds users prompt/feedback into the convo
         self.items.append({"role": "user", "content": text})
 
-    def execute(self, call, box):
+    def execute(self, call, box): ## tool call --> box.bash() in sandbox.py
         """Returns (result for the API, record for the log, readable text)."""
         if call["name"] == "bash" and isinstance(call["input"], dict):
             text, is_error, facts = box.bash(call["input"])
@@ -111,10 +116,17 @@ class Claude(Provider):
         return (result, {"call_id": call["id"], "input": call["input"], "result": text, **facts},
                 (shown if shown is not None else json.dumps(call["input"]), text))
 
-    def add_tool_results(self, results):
+    def add_tool_results(self, results): ##adds command output to the convo so claude & future iterations can see it.
         self.items.append({"role": "user", "content": results})
 
-    def parse(self, raw):
+    def add_continue(self):
+        # a tool call cut off half-written must still be answered before the chat can go on
+        unrun = [{"type": "tool_result", "tool_use_id": b["id"], "content": NOT_RUN, "is_error": True}
+                 for b in self.items[-1]["content"] if b["type"] == "tool_use"]
+        self.items.append({"role": "user", "content": unrun + [{"type": "text", "text": CONTINUE}]
+                           if unrun else CONTINUE})
+
+    def parse(self, raw): ## pulls out the text, tool calls, & token counts
         self.items.append({"role": "assistant", "content": raw["content"]})
         stop = raw["stop_reason"]
         u = raw["usage"]
@@ -122,6 +134,7 @@ class Claude(Provider):
             "text": "".join(b["text"] for b in raw["content"] if b["type"] == "text"),
             "tool_calls": [b for b in raw["content"] if b["type"] == "tool_use"] if stop == "tool_use" else [],
             "problem": None if stop in ("end_turn", "tool_use") else f"stop_reason={stop}",
+            "cut_off": stop == "max_tokens",
             "model": raw["model"],
             "usage": {"input": u["input_tokens"],
                       "cache_read": u.get("cache_read_input_tokens") or 0,
@@ -162,7 +175,7 @@ class GPT(Provider):
     def add_user(self, text):
         self.items.append({"role": "user", "content": text})
 
-    def execute(self, call, box):
+    def execute(self, call, box): ## execute calls box.shell() to match OpenAI's framework
         """Returns (result for the API, record for the log, readable text)."""
         action = call.get("action") or {}
         if call["type"] == "shell_call":
@@ -174,14 +187,24 @@ class GPT(Provider):
         if action.get("max_output_length"):
             result["max_output_length"] = action["max_output_length"]
         shown = "\n".join(map(str, action.get("commands") or []))
-        text = "\n\n".join(
-            f"[exit code {o['outcome']['exit_code']}]" if o["outcome"]["type"] == "exit" else "[timed out]"
-            f"\nstdout:\n{o['stdout']}\nstderr:\n{o['stderr']}" for o in outputs)
+        def readable(o):    # for conversation.md only; the transcript keeps the exact streams
+            head = f"[exit code {o['outcome']['exit_code']}]" if o["outcome"]["type"] == "exit" else "[timed out]"
+            return "\n".join([head] + ([o["stdout"].rstrip("\n")] if o["stdout"] else [])
+                             + ([f"stderr:\n{o['stderr'].rstrip(chr(10))}"] if o["stderr"] else []))
+        text = "\n\n".join(map(readable, outputs))
         return (result, {"call_id": call["call_id"], "input": action, "result": outputs, **facts},
                 (shown, text))
 
     def add_tool_results(self, results):
         self.items += results
+
+    def add_continue(self):
+        # a tool call cut off half-written must still be answered before the chat can go on
+        answered = {i["call_id"] for i in self.items if i.get("type") == "shell_call_output"}
+        self.items += [{"type": "shell_call_output", "call_id": i["call_id"], "output": [
+                           {"stdout": "", "stderr": NOT_RUN, "outcome": {"type": "exit", "exit_code": 1}}]}
+                       for i in self.items if i.get("type") == "shell_call" and i["call_id"] not in answered]
+        self.items.append({"role": "user", "content": CONTINUE})
 
     def parse(self, raw):
         self.items += raw["output"]
@@ -198,9 +221,21 @@ class GPT(Provider):
         u = raw["usage"] or {"input_tokens": 0, "output_tokens": 0}
         d = u.get("input_tokens_details") or {}
         read, write = d.get("cached_tokens") or 0, d.get("cache_write_tokens") or 0
-        return {"text": text, "tool_calls": calls, "problem": problem, "model": raw["model"],
+        cut_off = (raw["status"] == "incomplete"
+                   and (raw.get("incomplete_details") or {}).get("reason") == "max_output_tokens")
+        return {"text": text, "tool_calls": calls, "problem": problem, "cut_off": cut_off, "model": raw["model"],
                 "usage": {"input": u["input_tokens"] - read - write, "cache_read": read,
                           "cache_write": write, "output": u["output_tokens"]}}
 
 
 PROVIDERS = {"anthropic": Claude, "openai": GPT}
+
+""" 
+In one turn: 
+1. add_user(prompt)
+2. call() sends the convo to the model 
+3. the model replies with a tool call, such as "run yosys-V". 
+4. execute() runs it in the sandbox 
+5. add_tool_results() sends back the output in the same convo 
+6. call() again, repeating until the model is done and gives a final answer
+"""

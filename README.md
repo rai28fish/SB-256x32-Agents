@@ -18,6 +18,8 @@ If you just want to read what happened, open `conversation.md` in any attempt's 
 
 Some folders end in `infra_error`. Those are attempts that were stopped by a network or service failure. They were kept so nothing is hidden, and the attempt was run again.
 
+If a single reply ran into the 128,000-token output limit, the model was automatically asked once to continue, as the prompt tells it. That continuation belongs to the same attempt. It is marked in bold in `conversation.md` and as `continued_after_cut_off` in `summary.json`.
+
 The code that runs all of this is in `sandbox_settings`. `run_iteration.py` is the main script, `providers.py` talks to the two models, and `sandbox.py` and `Dockerfile` define the sandbox. The `pre_research_testing` folder inside it has the checks used to make sure everything works before the experiment, so nothing in there is a result. One of them, `test_sandbox.py`, tries to break out of the sandbox and also runs again before every attempt.
 
 The two workflows that GitHub runs are in `.github/workflows`, because GitHub only looks for them there.

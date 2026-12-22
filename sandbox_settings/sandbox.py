@@ -15,7 +15,7 @@ The limits are the same for both: tool calls, seconds per call, total tool time,
 and characters of output per call. Nothing the model starts keeps running after a
 call ends (so the time limit can't be dodged with background jobs), except
 Claude's bash session itself. When a command fails, both models are told its
-exit code.
+exit code. After every call, both are told how many calls and minutes are left.
 """
 
 import queue
@@ -25,7 +25,7 @@ import time
 import uuid
 
 IMAGE = "sb-sandbox"
-LIMIT_REACHED = "Tool limit reached for this attempt. The command was not run. Give your final answer now."
+LIMIT_REACHED = "Tool limit reached for this attempt. The command was not run. You are not able to use tools anymore. Send your final response."
 
 
 def cut(text, limit, dropped=0):
@@ -40,7 +40,7 @@ def cut(text, limit, dropped=0):
 class Sandbox:
     def __init__(self, limits, image=IMAGE):
         self.limits, self.image = limits, image
-        self.calls, self.seconds = 0, 0.0
+        self.calls, self.seconds = 0, 0.0 ## time counter to 0 
         self.name = self.session = self.session_pid = None
         self._start()
 
@@ -52,17 +52,17 @@ class Sandbox:
         self.name = f"sb-{uuid.uuid4().hex[:12]}"
         lim = self.limits
         p = self._docker(
-            "run", "-d", "--rm", "--name", self.name,
-            "--network", "none", "--read-only", "--user", "1000:1000",
-            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--pids-limit", "512", "--cpus", str(lim["sandbox_cpus"]),
+            "run", "-d", "--rm", "--name", self.name, ## run in the background, delete when stopped
+            "--network", "none", "--read-only", "--user", "1000:1000", ## no wifi, system files read only, not administrator
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges", ## no special powers
+            "--pids-limit", "512", "--cpus", str(lim["sandbox_cpus"]), ## caps on processes, CPU, & memory
             "--memory", lim["sandbox_memory"], "--memory-swap", lim["sandbox_memory"],
-            "--tmpfs", "/work:rw,exec,size=2g,uid=1000,gid=1000",
-            "--tmpfs", "/tmp:rw,exec,size=1g,mode=1777", self.image)
+            "--tmpfs", "/work:rw,exec,size=2g,uid=1000,gid=1000", ##writable file number 1 -- /work
+            "--tmpfs", "/tmp:rw,exec,size=1g,mode=1777", self.image) ##other writeable filer -- /tmp
         if p.returncode:
             raise RuntimeError("could not start the sandbox: " + p.stderr.decode(errors="replace"))
 
-    def _alive(self):
+    def _alive(self): 
         return self._docker("inspect", "-f", "{{.State.Running}}", self.name).stdout.strip() == b"true"
 
     def _recover(self):
@@ -85,7 +85,7 @@ class Sandbox:
                          f'[ "$p" = 1 ] || [ "$p" = $$ ] || [ "$p" = {int(keep)} ] || kill -9 "$p"; '
                          "done 2>/dev/null; true")
 
-    def _put(self, path, text):
+    def _put(self, path, text): ## write text into a file inside the container
         self._docker("exec", "-i", self.name, "sh", "-c", f"cat > {path}",
                      input=text.encode("utf-8", errors="replace"))
 
@@ -98,10 +98,16 @@ class Sandbox:
         self.calls += 1
         return int(min(lim["seconds_per_tool_call"], left))
 
+    def left(self):
+        """The note added to every tool result, e.g. [24 tool calls and 83 minutes left]."""
+        calls = self.limits["tool_calls_per_iteration"] - self.calls
+        minutes = max(0, int((self.limits["tool_seconds_per_iteration"] - self.seconds) // 60))
+        return f"[{calls} tool call{'s' if calls != 1 else ''} and {minutes} minute{'s' if minutes != 1 else ''} left]"
+
     def image_id(self):
         return self._docker("image", "inspect", "-f", "{{.Id}}", self.image).stdout.decode().strip()
 
-    def close(self):
+    def close(self): ## delete the container
         self._stop_session()
         if self.name:
             self._docker("rm", "-f", self.name)
@@ -114,6 +120,9 @@ class Sandbox:
         self.close()
 
     # ------------------------------------------------------- Claude: bash tool
+    # _start_session opens one bash inside the container and keeps it open. A 
+    # background thread (pump) collects its output until the marker indicating completion
+    # appears or time runs out. 
     def _stop_session(self):
         if self.session:
             self.session.kill()
@@ -151,7 +160,8 @@ class Sandbox:
                 return LIMIT_REACHED, True, {"ran": False}
             self._stop_session()
             self._kill_all()
-            return "Bash session restarted" + self._recover(), False, {"ran": True, "restart": True}
+            return ("Bash session restarted" + self._recover() + "\n" + self.left(),
+                    False, {"ran": True, "restart": True})
         command = tool_input.get("command")
         if not isinstance(command, str):
             return "Error: no command given.", True, {"ran": False}
@@ -202,7 +212,8 @@ class Sandbox:
             self._kill_all(keep=self.session_pid)
             if code:
                 text += ("" if text.endswith("\n") or not text else "\n") + f"Exit code {code}"
-            return (text or "(no output)") + self._recover(), code != 0, facts
+            text = (text or "(no output)") + self._recover()
+            return text + ("" if text.endswith("\n") else "\n") + self.left(), code != 0, facts
 
         self._stop_session()
         self._kill_all()
@@ -212,9 +223,12 @@ class Sandbox:
             note = (f"\nError: command did not finish within {allowed} seconds. "
                     "The bash session was restarted; files in /work are kept.")
             facts["timed_out"] = True
-        return (text + note + self._recover()).lstrip("\n"), True, facts
+        return (text + note + self._recover()).lstrip("\n") + "\n" + self.left(), True, facts
 
     # -------------------------------------------------------- GPT: shell tool
+    # opens a new shell for each command, all in one call. Same time limit and 
+    # parameters as claude, but different structure overall.    
+    
     def _read(self, path, limit):
         size = int(self._docker("exec", self.name, "stat", "-c", "%s", path).stdout or 0)
         if size <= limit * 4:
@@ -272,4 +286,6 @@ class Sandbox:
         took = time.monotonic() - t0
         self.seconds += took
         facts["seconds"] = round(took, 1)
+        last = results[-1]                                      # the note goes after everything
+        last["stderr"] += ("" if not last["stderr"] or last["stderr"].endswith("\n") else "\n") + self.left()
         return results, facts
