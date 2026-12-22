@@ -1,0 +1,50 @@
+{
+  "requested_model": "gpt-6-astra",
+  "effort": "xhigh",
+  "seed": "28",
+  "iteration": 1,
+  "started": "2026-12-22T04:35:17.994+00:00",
+  "ran_on_github": true,
+  "github": {
+    "repository": "rai28fish/SB-256x32-Agents",
+    "sha": "1bad11565f4b5ac48d62645d7fbf054ba6bacc67",
+    "run_id": "50973154416",
+    "run_number": "2",
+    "run_attempt": "1"
+  },
+  "message_sha256": "5d886f607faeae09d2f5559ba2708a98f99db09ab26a5f79b70093463006f6f9",
+  "config_sha256": "62c8c377bfb95fedca61ca270be24b22ce8a5bc518cf8c531b254701875d52d5",
+  "sdk": {
+    "anthropic": "2.23.0",
+    "openai": "3.74.1"
+  },
+  "limits": {
+    "tool_calls_per_iteration": 30,
+    "seconds_per_tool_call": 900,
+    "tool_seconds_per_iteration": 5400,
+    "tool_output_chars": 20000,
+    "sandbox_memory": "10g",
+    "sandbox_cpus": 4
+  },
+  "sandbox_image": "sha256:33160392f5d972f6d97d71fda943f1756331edad8da43054086af1818f841a40",
+  "continued_after_cut_off": false,
+  "tool_calls": 9,
+  "tool_seconds": 180.9,
+  "finished": "2026-12-22T04:45:15.663+00:00",
+  "status": "answered",
+  "detail": null,
+  "served_model": [
+    "gpt-6-astra"
+  ],
+  "tokens": {
+    "input": 30,
+    "cache_read": 138635,
+    "cache_write": 32572,
+    "output": 26739
+  },
+  "estimated_usd": 1.88,
+  "files_sha256": {
+    "conversation.md": "0b699151abe14bb22d7f4d1ed534ffcc8813f83b4da1f0e20b004ec6c7e77777",
+    "transcript.jsonl": "b1e83a34b2dea6356275ae3fe818c9469c01b0350f640808486535a72a452937"
+  }
+}
