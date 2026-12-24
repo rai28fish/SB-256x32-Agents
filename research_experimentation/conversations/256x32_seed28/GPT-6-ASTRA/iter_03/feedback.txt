@@ -1,0 +1,64 @@
+Implement the feedback below to improve your elaborate function:
+
+*Validation feedback* (minimum standards for the solver):
+
+  elaboration:
+    [pass] elaborates to Verilog -- 65346 lines
+
+  simulation:
+    [pass] build id reports 256 spins -- got 256
+    [pass] busy asserted after start
+    [pass] terminated within cycle cap
+    [pass] done asserted
+    [pass] busy cleared at end
+    [pass] cycles counter nonzero -- 9,499
+
+*Synthesis feedback* (yosys):
+
+resource                 used    limit       %
+----------------------------------------------
+LUT4                   15,402   83,000   18.6%
+FF                     24,161   83,000   29.1%
+BRAM (DP16KD)             112      208   53.8%
+DSP (MULT18X18D)           80      156   51.3%
+logic est. (w/ carry)   26,608   83,000   32.1%
+
+*Place and route feedback* (nextpnr-ecp5):
+
+Build failed.
+  placement:  no placement times in this log
+  timing:     not reported (place-and-route did not
+  reach timing analysis)
+  routing:    not reached
+
+  post-pnr utilisation:
+    TRELLIS_IO              15 /     365  4%
+    DCCA                     3 /      56  5%
+    DP16KD                 122 /     208  58%
+    MULT18X18D              80 /     156  51%
+    EHXPLLL                  1 /       4  25%
+    IOLOGIC                  6 /     224  2%
+    TRELLIS_FF          28,606 /  83,640  34%
+    TRELLIS_COMB        35,456 /  83,640  42%
+    TRELLIS_RAMW           168 /  10,455  1%
+
+  errors:
+    ERROR: Unable to find legal placement for cell
+  'user_design.core._00086__LUT4_Z_2' of type
+  'TRELLIS_COMB' after 10001 attempts, check
+  constraints and utilisation. Use
+  `--placer-heap-cell-placement-timeout` to change
+  the number of attempts.
+
+    yosys             5m18.4s   ok
+    nextpnr-ecp5      0m12.6s   FAILED
+    whole build       5m56.8s                                      
+
+*FPGA feedback*:
+
+None (build did not complete)
+
+
+All rules and requirements from the first message still apply, including the
+output format. You have a new, empty sandbox with the same shell/bash tool and
+the same limits. This concludes the feedback for attempt 3 of 5. 
