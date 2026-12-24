@@ -1,0 +1,65 @@
+Implement the feedback below to improve your elaborate function:
+
+*Validation feedback* (minimum standards for the solver):
+
+  elaboration:
+    [pass] elaborates to Verilog -- 22895 lines
+
+  simulation:
+    [pass] build id reports 256 spins -- got 256
+    [pass] busy asserted after start
+    [pass] terminated within cycle cap
+    [pass] done asserted
+    [pass] busy cleared at end
+    [pass] cycles counter nonzero -- 2,106
+
+*Synthesis feedback* (yosys):
+
+resource                 used    limit       %
+----------------------------------------------
+LUT4                   21,215   83,000   25.6%
+FF                     36,194   83,000   43.6%
+BRAM (DP16KD)             114      208   54.8%
+DSP (MULT18X18D)          129      156   82.7%
+logic est. (w/ carry)   39,466   83,000   47.5%
+
+*Place and route feedback* (nextpnr-ecp5):
+
+* PLACE AND ROUTE FEEDBACK * 
+
+Build stopped after 48 h without completing place and route.
+  placement:  HeAP 138.78s + simulated annealing
+    317.85s, completed
+  timing:     Max frequency for clock TRELLIS_IO_IN:
+  73.90 MHz (PASS at 50.00 MHz) [pre-route]
+              Max frequency for clock crg_clkout1:
+  60.56 MHz (PASS at 50.00 MHz) [pre-route]
+              Max frequency for clock crg_clkout0:
+  87.10 MHz (PASS at 50.00 MHz) [pre-route]
+  routing:    229,444 arcs to route
+              after 1,342,000 router iterations and
+  171,605s, 78,471 arcs remained unrouted
+
+  post-pnr utilisation:
+    TRELLIS_IO              15 /     365  4%
+    DCCA                     3 /      56  5%
+    DP16KD                 124 /     208  59%
+    MULT18X18D             129 /     156  82%
+    EHXPLLL                  1 /       4  25%
+    IOLOGIC                  6 /     224  2%
+    TRELLIS_FF          40,639 /  83,640  48%
+    TRELLIS_COMB        51,145 /  83,640  61%
+    TRELLIS_RAMW           616 /  10,455  5%
+
+    yosys             4m15.5s   ok
+    nextpnr-ecp5   2875m10.9s   stopped
+    whole build    2880m05.7s                        
+
+*FPGA feedback*:
+
+None (build did not complete)
+
+
+All rules and requirements from the first message still apply, including the
+output format. You have a new, empty sandbox with the same shell/bash tool and
+the same limits. This concludes the feedback for attempt 1 of 5. 
