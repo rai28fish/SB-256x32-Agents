@@ -1,0 +1,50 @@
+{
+  "requested_model": "claude-opus-5-5",
+  "effort": "xhigh",
+  "seed": "28",
+  "iteration": 4,
+  "started": "2026-12-26T07:47:40.680+00:00",
+  "ran_on_github": true,
+  "github": {
+    "repository": "rai28fish/SB-256x32-Agents",
+    "sha": "55c59bc5e0bc2dfc8c587b463becb5dec239fbbf",
+    "run_id": "51917464474",
+    "run_number": "9",
+    "run_attempt": "1"
+  },
+  "message_sha256": "bb8242dca47f75cff01521ae72c2acf7b50aeb90894913c80d372bfa157a7e68",
+  "config_sha256": "62c8c377bfb95fedca61ca270be24b22ce8a5bc518cf8c531b254701875d52d5",
+  "sdk": {
+    "anthropic": "2.23.0",
+    "openai": "3.74.1"
+  },
+  "limits": {
+    "tool_calls_per_iteration": 30,
+    "seconds_per_tool_call": 900,
+    "tool_seconds_per_iteration": 5400,
+    "tool_output_chars": 20000,
+    "sandbox_memory": "10g",
+    "sandbox_cpus": 4
+  },
+  "sandbox_image": "sha256:b469b16f3cd22bb19c802beb4a09dca17b5c8c9e97e7e5fa0b382e1d35b12927",
+  "continued_after_cut_off": false,
+  "tool_calls": 11,
+  "tool_seconds": 606.1,
+  "finished": "2026-12-26T08:08:00.095+00:00",
+  "status": "answered",
+  "detail": null,
+  "served_model": [
+    "claude-opus-5-5"
+  ],
+  "tokens": {
+    "input": 24,
+    "cache_read": 4957257,
+    "cache_write": 521550,
+    "output": 71880
+  },
+  "estimated_usd": 6.6,
+  "files_sha256": {
+    "conversation.md": "b22e35781182c03d7a0af1473cb6759a73d8ecdf521abc92e8d3c232daa5acab",
+    "transcript.jsonl": "377ee41211d4c60252f5ae9d8295a47d88616d90f14f3b31075c69bd31a497f6"
+  }
+}
